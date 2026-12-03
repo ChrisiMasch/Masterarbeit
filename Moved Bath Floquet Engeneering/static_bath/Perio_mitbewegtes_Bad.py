@@ -18,7 +18,8 @@ Nt = 600      # Zeitschritte pro Periode (für großes A mehr nehmen)
 # im 3-Stufen-Modell. Mittel von exp(A cos) ist I_0(A), also norm = 3·I_0(A).
 norm = 3*np.i0(A)
 phis = np.array([0.0, dphi, 2*dphi]) - np.pi/3   # −π/3: Pulse liegen bei T/6, T/2, 5T/6 (Mitte der Stufen)
-
+wc_faktor = 3     # Abschneidefrequenz des Bades: wc = wc_faktor·ω (für ALLE Bad-Rechnungen)  – NUR HIER ändern
+w_c = wc_faktor*omega
 M, N = 20, 20                      # Zellen entlang b1 und b2
 K = 2*M*N
 idx = lambda x, y, z: x + y*M + z*M*N
@@ -237,14 +238,12 @@ plt.tight_layout(); plt.show()
 #   - Matrixelement (Positions-Konvention): Überlapp der periodischen Anteile bei k+q und k;
 #     läuft k+q aus der Brillouin-Zone heraus, bekommen die B-Plätze (bei R + a1) den Faktor e^{iG·a1}.
 # Braucht: J, a1, a2, a3, G1, G2, dphi, schritt2, g_bath
-wc_cutoff = 0.2
-
-def g_bath(E, kappa, wc_cutoff, beta): #=Ohmsches Bad
+def g_bath(E, kappa, wc, beta): #=Ohmsches Bad
     E = np.asarray(E, dtype=float)
     g = np.full(E.shape, 2*np.pi*kappa/beta)                 # Grenzwert E -> 0
     nz = np.abs(E) > 1e-12
     with np.errstate(over='ignore'):                         # große negative E: g -> 0
-        g[nz] = 2*np.pi*kappa*E[nz]*np.exp(-np.abs(E[nz])/wc_cutoff) / (-np.expm1(-beta*E[nz]))
+        g[nz] = 2*np.pi*kappa*E[nz]*np.exp(-np.abs(E[nz])/wc) / (-np.expm1(-beta*E[nz]))
     return g
 
 #Periodisch:
@@ -284,11 +283,14 @@ def zustaende_zeit(T, A, dphi, Nk, Nt=300, statisch=False):
     u = (U_t @ phi0[None]) * np.exp(1j*eps[None]*ts[:, None, None, None])[..., None, :]
     return ts, u, eps
 
-def bad_dichte(T, A, dphi, eta=0.1, kappa=1.0, wc=wc_cutoff, kT=0.1, Nk=12, Nt=300, Nm=20, statisch=False):
+def bad_dichte(T, A, dphi, eta=0.1, kappa=1.0, wc=None, kT=0.1, Nk=12, Nt=300, Nm=20, statisch=False,
+               mit_R=False):
     """Pauli-Ratengleichung über alle Zustände (k, Band), Bad = Dichtewellen e^{iq·r} mit allen q ≠ 0.
        Gibt zurück: Besetzung p (Nk, Nk, 2) [Spalte 0 unten, 1 oben], eps (Nk, Nk, 2)."""
     beta = 1/kT
     omega = 2*np.pi/T
+    if wc is None:
+        wc = wc_faktor*omega                 # wc_faktor von ganz oben
     # ---------- Schritt 1 + 2 (wie bad_mod): U(k,t), Floquet-Zustände, periodische Anteile u(k,t) ----------
     ts, u, eps = zustaende_zeit(T, A, dphi, Nk, Nt, statisch)
     # ---------- Badmoden: alle q ≠ 0, zu jedem q auch −q (detaillierte Balance) ----------
@@ -309,7 +311,7 @@ def bad_dichte(T, A, dphi, eta=0.1, kappa=1.0, wc=wc_cutoff, kT=0.1, Nk=12, Nt=3
         # ---------- Schritt 4: Fourier-Kanäle und Raten ----------
         X2 = np.abs(np.fft.ifft(f, axis=0)[ms % Nt])**2                          # |X^(m)|²
         E = eps[None, :, :, None, :] - eps[iz, jz][None, :, :, :, None] + ms[:, None, None, None, None]*omega
-        rate = eta**2*np.sum(X2*g_bath(E, kappa, wc_cutoff, beta), axis=0)              # Rate (k,β) -> (k+q,α)
+        rate = eta**2*np.sum(X2*g_bath(E, kappa, wc, beta), axis=0)              # Rate (k,β) -> (k+q,α)
         start = ((i_idx*Nk + j_idx)*2)[..., None, None] + np.arange(2)[None, None, None, :]
         ziel = ((iz*Nk + jz)*2)[..., None, None] + np.arange(2)[None, None, :, None]
         np.add.at(R, (np.broadcast_to(ziel, rate.shape).ravel(), np.broadcast_to(start, rate.shape).ravel()),
@@ -319,7 +321,8 @@ def bad_dichte(T, A, dphi, eta=0.1, kappa=1.0, wc=wc_cutoff, kT=0.1, Nk=12, Nt=3
     L = R - np.diag(R.sum(axis=0))                # dp/dt = L p
     w, v = np.linalg.eig(L)
     p = np.real(v[:, np.argmin(np.abs(w))])       # stationär: Eigenvektor zum Eigenwert 0
-    return (p/p.sum()).reshape(Nk, Nk, 2), eps
+    erg = ((p/p.sum()).reshape(Nk, Nk, 2), eps)
+    return erg + (R,) if mit_R else erg     # mit_R=True: auch die Ratenmatrix (für viele Fermionen)
 # %%
 # =====================================================================================================
 # ---------- Mitbewegtes Bad:  n_i  ->  O_i(t) = P(t) n_i P†(t) ----------
@@ -433,13 +436,13 @@ def o_matrix(prof, variante):
 # ---------- Teil B: Ratengleichung mit mitbewegter Kopplung ----------
 
 def bad_mitbewegt(T, A, dphi, variante="ideal_exakt", eta=0.1, kappa=1.0, wc=None, kT=0.02, Nk=12, Nt=300,
-                  Nm=20, M_torus=10, r_max=4.6, profile=None):
+                  Nm=20, M_torus=10, r_max=4.6, profile=None, mit_R=False):
     """Wie bad_dichte, aber das Bad koppelt an O_i(t) = P(t) n_i P†(t) (bzw. eine Variante davon).
        Gibt zurück: Besetzung p (Nk, Nk, 2) [unten, oben], eps (Nk, Nk, 2), profile (zum Wiederverwenden)."""
     beta = 1/kT
     omega = 2*np.pi/T
     if wc is None:
-        wc = 10*omega
+        wc = wc_faktor*omega                 # wc_faktor von ganz oben
     ts, u, eps = zustaende_zeit(T, A, dphi, Nk, Nt)          # u(k,t) = P(t) φ(k)
 
     #ortsraum = variante in ("voll", "r<=2", "Dichte", "Kohärenz")
@@ -500,7 +503,8 @@ def bad_mitbewegt(T, A, dphi, variante="ideal_exakt", eta=0.1, kappa=1.0, wc=Non
     L = R - np.diag(R.sum(axis=0))
     w, v = np.linalg.eig(L)
     p = np.real(v[:, np.argmin(np.abs(w))])
-    return (p/p.sum()).reshape(Nk, Nk, 2), eps, profile
+    erg = ((p/p.sum()).reshape(Nk, Nk, 2), eps, profile)
+    return erg + (R,) if mit_R else erg     # mit_R=True: auch die Ratenmatrix (für viele Fermionen)
 
 #%%
 # =====================================================================================================
@@ -523,7 +527,7 @@ def bad_mitbewegt(T, A, dphi, variante="ideal_exakt", eta=0.1, kappa=1.0, wc=Non
 # Braucht: zustaende_zeit, g_bath, J, a1, a2, a3, G1, G2
 
 def bad_prof(T, A, dphi, form="bindung", art="real", fA=None, fB=None, f_bind=None,
-             eta=0.1, kappa=1.0, wc=None, kT=0.02, Nk=12, Nt=300, Nm=20, statisch=False):
+             eta=0.1, kappa=1.0, wc=None, kT=0.02, Nk=12, Nt=300, Nm=20, statisch=False, mit_R=False):
     """Ratengleichung mit Badkopplung S_q(t).
        form="dichte":  S = Σ_i e^{iq·r_i} f_{A/B}(t) n_i
        form="bindung": S = Σ_s f_s(t) Σ_Bindungen e^{iq·r_Mitte} K_s
@@ -533,7 +537,7 @@ def bad_prof(T, A, dphi, form="bindung", art="real", fA=None, fB=None, f_bind=No
     beta = 1/kT
     omega = 2*np.pi/T
     if wc is None:
-        wc = 10*omega
+        wc = wc_faktor*omega                 # wc_faktor von ganz oben
 
     # ---- Schritt 1: Floquet-Zustände u(k,t) und Quasienergien ε(k) ----
     #      Hier entstehen die 90° vom Tunneln (in u), automatisch aus der Zeitentwicklung
@@ -609,7 +613,8 @@ def bad_prof(T, A, dphi, form="bindung", art="real", fA=None, fB=None, f_bind=No
     L = R - np.diag(R.sum(axis=0))
     w, v = np.linalg.eig(L)
     p = np.real(v[:, np.argmin(np.abs(w))])
-    return (p/p.sum()).reshape(Nk, Nk, 2), eps          # p[..., 0] = unten, p[..., 1] = oben
+    erg = ((p/p.sum()).reshape(Nk, Nk, 2), eps)          # p[..., 0] = unten, p[..., 1] = oben
+    return erg + (R,) if mit_R else erg                  # mit_R=True: auch die Ratenmatrix (für viele Fermionen)
 
 
 #%%
@@ -637,7 +642,7 @@ p, _ = bad_prof(T_, A_wert, dphi, form="bindung", art="real", kT=kT_bad)
 ergebnisse["Form 2: Bindung reell, f_s = J_s(t)/J"] = p[..., 0].sum()
 p, _ = bad_prof(T_, A_wert, dphi, form="bindung", art="strom", kT=kT_bad)
 ergebnisse["Form 2: Bindung Strom, f_s = J_s(t)/J"] = p[..., 0].sum()
-p, _, _ = bad_mitbewegt(T_, A_wert, dphi, variante="ideal_exakt", kT=kT_bad, wc=10*omega_)
+p, _, _ = bad_mitbewegt(T_, A_wert, dphi, variante="ideal_exakt", kT=kT_bad)
 ergebnisse["mitbewegt ideal (P n P†)"] = p[..., 0].sum()
 
 print(f"\nJT/3 = {JT3/np.pi:.2f}π, A = {A_wert}, kT = {kT_bad}")
@@ -649,7 +654,7 @@ kT_bad = 0.02
 T_ = 3*JT3/J
 omega_ = 2*np.pi/T_
 
-p, eps_b, _ = bad_mitbewegt(T_, A_wert, dphi, variante="voll", kT=kT_bad, wc=10*omega_, Nk=12)
+p, eps_b, _ = bad_mitbewegt(T_, A_wert, dphi, variante="voll", kT=kT_bad, Nk=12)
 print(f"JT/3 = {JT3/np.pi:.2f}π, A = {A_wert}, mitbewegtes Bad:  p_unten = {p[..., 0].sum():.6f}"
       f"   (p_oben = {p[..., 1].sum():.2e})")
 #%%
@@ -661,7 +666,7 @@ print(f"JT/3 = {JT3/np.pi:.2f}π, A = {A_wert}, mitbewegtes Bad:  p_unten = {p[.
 
 # profil = None
 # for var in ["n_i", "ideal_exakt", "voll", "r<=2", "Dichte", "Kohärenz"]:
-#     p, eps_b, prof_neu = bad_mitbewegt(T_, A_wert, dphi, variante=var, kT=kT_bad, wc=10*omega_, Nk=12,
+#     p, eps_b, prof_neu = bad_mitbewegt(T_, A_wert, dphi, variante=var, kT=kT_bad, Nk=12,
 #                                       profile=profil)
 #     if prof_neu is not None:
 #         profil = prof_neu                        # Profil nur einmal ausrechnen
@@ -771,23 +776,40 @@ plt.tight_layout(); plt.show()
 # (sonst werden die neuen Varianten nicht im Ortsraum gerechnet) und die Zelle mit bad_mitbewegt neu ausführen.
 
 avec = [a1, a2, a3]
+BAUSTEINE = {"Dichte": 0.0, "NN": 1.0, "NNN": np.sqrt(3), "quer": 2.0}   # Abstand |r_j − r_l| je Baustein
+
 
 def o_matrix(prof, variante):
-    """o_jl(t) = ψ_j(t) ψ*_l(t) bzw. der gewählte Teil davon. Form (Nt, n, n)."""
+    """o_jl(t) = ψ_j(t) ψ*_l(t) bzw. der gewählte Teil davon. Form (Nt, n, n).  (gleiche Version wie beim Zylinder)
+       variante:
+         "voll"        alles (innerhalb r_max)
+         "r<=2"        nur Plätze im eigenen Sechseck (Abstand ≤ 2 vom Startplatz)
+         "Kohärenz"    alles außer der Diagonale
+         Kombination mit "+" aus den Bausteinen "Dichte" (j = l), "NN" (Abstand 1), "NNN" (√3), "quer" (2),
+           jeweils optional mit Endung "_reell" (nur Re o) oder "_strom" (nur i·Im o),
+           z. B. "NN", "Dichte+NN+quer", "NN_strom+quer"."""
     psi, ab, r = prof["psi"], prof["abstand"], prof["r"]
     o = psi[:, :, None]*np.conj(psi[:, None, :])
-    dist = np.linalg.norm(r[:, None, :] - r[None, :, :], axis=2)     # Abstand zwischen Platz j und l
-    nn   = np.isclose(dist, 1.0)                                       # Nachbarbindungen
-    nnn  = np.isclose(dist, np.sqrt(3))                                # übernächste Nachbarn
-    quer = np.isclose(dist, 2.0)                                       # quer durchs Sechseck
-    diag = np.eye(len(ab), dtype=bool)                                 # Dichte (j = l)
-    oR, oI = o.real, 1j*o.imag                                         # reelle Bindung / Strom
-    wahl = {"voll": o, "Dichte": o*diag, "Kohärenz": o*(~diag),
-            "r<=2": o*((ab <= 2 + 1e-6)[:, None] & (ab <= 2 + 1e-6)[None, :]),
-            "NN": o*nn, "NN_reell": oR*nn, "NN_strom": oI*nn, "quer": o*quer, "NNN": o*nnn,
-            "NN+quer": o*(nn | quer), "NN+NNN+quer": o*(nn | nnn | quer),
-            "NN+quer+Dichte": o*(nn | quer | diag)}
-    return wahl[variante]
+    n = len(ab)
+    if variante == "voll":
+        return o
+    if variante == "r<=2":
+        m = ab <= 2 + 1e-6
+        return o*(m[:, None] & m[None, :])[None]
+    if variante == "Kohärenz":
+        return o*(1 - np.eye(n))[None]
+    dist = np.linalg.norm(r[:, None, :] - r[None, :, :], axis=2)
+    ergebnis = np.zeros_like(o)
+    for teil in variante.split("+"):
+        teil = teil.strip()
+        name, _, art = teil.partition("_")
+        if name not in BAUSTEINE or art not in ("", "reell", "strom"):
+            raise ValueError(f"unbekannte Variante '{variante}' (Teil '{teil}'). Erlaubt: 'voll', 'r<=2', 'Kohärenz' "
+                             f"oder Kombinationen aus {list(BAUSTEINE)} mit '+', optional mit '_reell'/'_strom'.")
+        m = np.isclose(dist, BAUSTEINE[name])[None]
+        teil_o = o if art == "" else (o.real if art == "reell" else 1j*o.imag)
+        ergebnis = ergebnis + teil_o*m
+    return ergebnis
 
 #%%
 # ---------- Gewichtsanteile und Tabelle ----------
@@ -1054,4 +1076,225 @@ ax[0].set_xlabel("γ (in J)"); ax[0].set_ylabel("Perioden bis p_unten ≥ 0.95")
 ax[1].set_xlabel("γ (in J)"); ax[1].set_ylabel("p_unten nach 40 Perioden"); ax[1].grid(alpha=0.3)
 fig.suptitle(f"Sprungoperator-Kühlung, A = {A_wert:g}, JT/3 = 0.5π")
 plt.tight_layout(); plt.show()
-# %%
+#%%
+# =====================================================================================================
+# ---------- Viele (nicht wechselwirkende) Fermionen auf dem Torus: Ratengleichung mit Pauli-Blockade ----------
+# =====================================================================================================
+# Wie auf dem Zylinder:  dn_a/dt = Σ_b [ R_ab n_b (1 − n_a) − R_ba n_a (1 − n_b) ],   a = (k, Band)
+#   R ist DIESELBE Ratenmatrix wie für ein Teilchen (bad_dichte / bad_prof / bad_mitbewegt mit mit_R=True).
+#   Torus = reiner Bulk: kein Rand, nur unteres (Band 0) und oberes Band (Band 1).
+# Kontrolle: ohne Antrieb muss Fermi-Dirac herauskommen.
+from scipy.integrate import solve_ivp
+from scipy.optimize import brentq
+
+
+def fermi_stationaer(R, N, n0=None, tol=1e-12, max_iter=200):
+    """Stationäre Besetzung n (Länge D) der Ratengleichung mit Pauli-Blockade, Σ n = N.
+       R: Ratenmatrix R[ziel, start] (Form (D, D)) aus einer Bad-Funktion mit mit_R=True.
+       Vorgehen: erst steife Zeitentwicklung in die Nähe des stationären Zustands, dann Newton zum Polieren."""
+    Rt = np.array(R, float)
+    np.fill_diagonal(Rt, 0)
+    D = Rt.shape[0]
+    if not 0 < N < D:
+        raise ValueError(f"Teilchenzahl N = {N} muss zwischen 0 und D = {D} liegen")
+
+    def F(n):                                       # dn/dt
+        return (1 - n)*(Rt @ n) - n*(Rt.T @ (1 - n))
+
+    def Jac(n):                                     # ∂F_a/∂n_c
+        Jm = (1 - n)[:, None]*Rt + n[:, None]*Rt.T
+        Jm[np.diag_indices(D)] -= Rt @ n + Rt.T @ (1 - n)
+        return Jm
+
+    n = np.full(D, N/D) if n0 is None else np.array(n0, float)
+    # 1) Zeitentwicklung (die Teilchenzahl bleibt dabei automatisch erhalten)
+    t_end = 200.0/max(Rt.sum(axis=0).mean(), 1e-300)
+    sol = solve_ivp(lambda t, x: F(x), (0, t_end), n, method='BDF', jac=lambda t, x: Jac(x),
+                    rtol=1e-8, atol=1e-12)
+    n = np.clip(sol.y[:, -1], 0, 1)
+    # 2) Newton mit der Nebenbedingung Σ n = N (eine Gleichung wird durch sie ersetzt)
+    for _ in range(max_iter):
+        f = F(n); Jm = Jac(n)
+        f[-1] = n.sum() - N; Jm[-1] = 1.0
+        dn = np.linalg.solve(Jm, -f)
+        schritt = 1.0
+        while np.any(n + schritt*dn < 0) or np.any(n + schritt*dn > 1):
+            schritt /= 2                            # in [0, 1] bleiben
+        n = n + schritt*dn
+        if np.abs(dn).max() < tol:
+            break
+    rest = np.abs(F(n)).max()/max(np.abs(Rt).max(), 1e-300)
+    if rest > 1e-8:
+        print(f"  Warnung: fermi_stationaer nicht ganz konvergiert (|dn/dt|/R_max = {rest:.1e})")
+    return n
+
+
+def fermi_dirac(eps, kT, N):
+    """Fermi-Dirac-Besetzung zu den Energien eps (beliebige Form) mit μ so, dass Σ n = N."""
+    e = np.ravel(eps)
+    anzahl = lambda mu: np.sum(0.5*(1 - np.tanh((e - mu)/(2*kT)))) - N      # = Σ 1/(e^{(ε−μ)/kT} + 1) − N
+    mu = brentq(anzahl, e.min() - 50*kT, e.max() + 50*kT)
+    return (0.5*(1 - np.tanh((e - mu)/(2*kT)))).reshape(np.shape(eps)), mu
+
+
+def auswertung_torus(p):
+    """1 Teilchen: p (Nk, Nk, 2) -> Anteil im unteren / oberen Band."""
+    return dict(p_unten=p[..., 0].sum(), p_oben=p[..., 1].sum())
+
+
+def auswertung_fermi_torus(n):
+    """Viele Fermionen: n (Nk, Nk, 2) -> Füllung der beiden Bänder (1 = voll, 0 = leer) und Teilchenzahlen."""
+    return dict(fuellung_unten=n[..., 0].mean(), fuellung_oben=n[..., 1].mean(),
+                N_unten=n[..., 0].sum(), N_oben=n[..., 1].sum())
+
+
+#%%
+# ---------- Kontrollen ----------
+# (1) ohne Antrieb: Fermi-Dirac;  (2) sehr wenige Teilchen: n/N = Ergebnis für ein Teilchen
+for form, art in [("dichte", "real"), ("bindung", "strom")]:
+    p_1, eps_k, R = bad_prof(0.5, 1.0, dphi, form=form, art=art, f_bind=lambda t: np.full((len(t), 3), 1/3),
+                             kT=0.5, wc=50.0, statisch=True, Nk=6, mit_R=True)
+    N_test = eps_k.size//2
+    n = fermi_stationaer(R, N_test).reshape(eps_k.shape)
+    fd, mu = fermi_dirac(eps_k, 0.5, N_test)
+    n_klein = fermi_stationaer(R, 1e-6).reshape(eps_k.shape)
+    print(f"Kontrolle {form}/{art}: max |n − Fermi-Dirac| = {np.abs(n - fd).max():.1e},   "
+          f"wenige Teilchen: max |n/N − p| = {np.abs(n_klein/1e-6 - p_1).max():.1e}")
+
+
+#%%
+# =====================================================================================================
+# ---------- Torus (reiner Bulk): alles rechnen und in EINE .npz-Datei speichern: 1 Teilchen + viele Fermionen ----------
+# =====================================================================================================
+# Pro Fall wird die Ratenmatrix R nur EINMAL berechnet (mit_R=True). Daraus kommen beide Ergebnisse:
+#   - 1 Teilchen:      p  (stationäre Lösung der linearen Pauli-Gleichung, kommt direkt aus der Bad-Funktion)
+#   - viele Fermionen: n  (fermi_stationaer(R, N) mit Pauli-Blockade, für jede Füllung in 'fuellungen')
+# Unterschiede zum Zylinder: keine Bad-Modelle ("wellen"/"zeile"/"lokal"), weil der Torus alle q in beiden
+# Richtungen hat, und kein Rand -> nur unteres / oberes Band.
+# Nach jedem Fall wird die Datei überschrieben -> bei einem Abbruch ist das Bisherige gesichert.
+import time
+
+# ---------- Parameter ----------
+A_wert = A                         # Parameter von ganz oben
+kT_bad = 0.02
+T_ = T
+omega_ = 2*np.pi/T_
+Nk_ = 12                           # k-Punkte pro Richtung -> 2·Nk² Zustände
+Nt_ = Nt                           # von ganz oben
+fuellungen = [0.5]                 # Teilchen pro Zustand; z. B. [0.25, 0.5, 0.75] für mehrere Füllungen
+speichere_R = False                # True: alle Ratenmatrizen mitspeichern
+datei = f"bad_torus_A{A_wert:g}_JT3_{TJ3/np.pi:.2f}pi_kT{kT_bad:g}_wc{wc_faktor:g}w_Nk{Nk_}.npz"
+
+# ---------- Quasienergien einmal rechnen (zum Speichern) ----------
+ts, _, eps = zustaende_zeit(T_, A_wert, dphi, Nk_, Nt_)
+fA_ = lambda t: 1 + 0.8*np.cos(omega_*t)
+fB_ = lambda t: 1 - 0.8*np.cos(omega_*t)
+
+
+# ---------- Fälle: (Schlüssel, Name, Funktion(prof) -> (p, R, prof)) ----------
+def prof_fall(**kw):
+    def rechne(prof):
+        p, _, R = bad_prof(T_, A_wert, dphi, kT=kT_bad, Nk=Nk_, Nt=Nt_, mit_R=True, **kw)
+        return p, R, prof
+    return rechne
+
+
+def mitbewegt_fall(var):
+    def rechne(prof):
+        p, _, prof_neu, R = bad_mitbewegt(T_, A_wert, dphi, variante=var, kT=kT_bad, Nk=Nk_, Nt=Nt_,
+                                          profile=prof, mit_R=True)
+        return p, R, (prof if prof_neu is None else prof_neu)   # "ideal_exakt" rechnet kein Profil
+    return rechne
+
+
+varianten = ["ideal_exakt", "voll", "r<=2",
+             "Dichte", "NN", "NNN", "quer",
+             "NN+NNN", "NN+quer", "NNN+quer",
+             "Dichte+NN", "Dichte+NNN", "Dichte+quer",
+             "Dichte+NN+NNN", "Dichte+NN+quer", "Dichte+NNN+quer"]
+
+faelle = [
+    ("dichte_ruhend",    "Dichte, ruhend (f_A = f_B = 1)",             prof_fall(form="dichte")),
+    ("dichte_moduliert", "Form 1: f_A, f_B = 1 ± 0.8 cos(ωt) -Dichte", prof_fall(form="dichte", fA=fA_, fB=fB_)),
+    ("bindung_reell",    "Form 2: Bindung reell, f_s = J_s(t)/J -NN",  prof_fall(form="bindung", art="real")),
+    ("bindung_strom",    "Form 2: Bindung Strom, f_s = J_s(t)/J -NN",  prof_fall(form="bindung", art="strom")),
+] + [(f"mitbewegt_{v}", f"mitbewegt {v}", mitbewegt_fall(v)) for v in varianten]
+
+# ---------- Ergebnis-Arrays (NaN = nicht gerechnet / Fehler) ----------
+nF, nN = len(faelle), len(fuellungen)
+D_zust = eps.size                                        # = 2·Nk²
+spalten_1T = ["p_unten", "p_oben"]
+spalten_FD = ["fuellung_unten", "fuellung_oben", "N_unten", "N_oben"]
+
+p1      = np.full((nF,) + eps.shape, np.nan)             # 1 Teilchen: Besetzung p[k1, k2, Band]
+p1_tab  = np.full((nF, len(spalten_1T)), np.nan)         # 1 Teilchen: Auswertung
+nf      = np.full((nF, nN) + eps.shape, np.nan)          # Fermionen: Besetzung n[k1, k2, Band]
+nf_tab  = np.full((nF, nN, len(spalten_FD)), np.nan)     # Fermionen: Auswertung
+zeit    = np.full(nF, np.nan)                            # Rechenzeit in s
+fehler  = np.full(nF, "", dtype=object)                  # Fehlermeldung, falls ein Fall abbricht
+R_alle  = np.full((nF, D_zust, D_zust), np.nan) if speichere_R else None
+
+
+def speichern():
+    inhalt = dict(
+        # Ergebnisse
+        p1=p1, p1_tab=p1_tab, nf=nf, nf_tab=nf_tab, rechenzeit=zeit,
+        fehler=np.array(fehler, dtype=str),
+        # Beschriftung der Achsen
+        fall_schluessel=np.array([f[0] for f in faelle]), fall_namen=np.array([f[1] for f in faelle]),
+        fuellungen=np.array(fuellungen), spalten_1T=np.array(spalten_1T), spalten_FD=np.array(spalten_FD),
+        # Quasienergien
+        eps=eps, ts=ts,
+        # Parameter
+        JT3=TJ3, A=A_wert, kT=kT_bad, T=T_, omega=omega_, dphi=dphi, J=J, Nk=Nk_, Nt=Nt_,
+        eta=0.1, kappa=1.0, wc=wc_faktor*omega_, wc_faktor=wc_faktor, Nm=20, r_max=4.6, M_torus=10,
+        fA_B_amplitude=0.8,
+    )
+    if speichere_R:
+        inhalt["R"] = R_alle
+    np.savez(datei, **inhalt)
+
+
+# ---------- Rechnen ----------
+print(f"\nTorus: JT/3 = {TJ3/np.pi:.2f}π, A = {A_wert}, kT = {kT_bad}, wc = {wc_faktor:g}ω, Nk = {Nk_}, Nt = {Nt_}")
+print(f"  {'':42s}  {'p_unten':>8s}  {'p_oben':>8s}  |  "
+      + "  ".join(f"FD{fu:g}: unten/oben" for fu in fuellungen))
+prof = None                        # Profil wird beim ersten Ortsraum-Fall berechnet, danach wiederverwendet
+for jf, (schluessel, name, rechne) in enumerate(faelle):
+    t0 = time.time()
+    try:
+        p, R, prof = rechne(prof)
+        # 1 Teilchen
+        a = auswertung_torus(p)
+        p1[jf] = p
+        p1_tab[jf] = [a[s] for s in spalten_1T]
+        # viele Fermionen
+        texte = []
+        for jn, fu in enumerate(fuellungen):
+            n = fermi_stationaer(R, fu*D_zust).reshape(eps.shape)
+            b = auswertung_fermi_torus(n)
+            nf[jf, jn] = n
+            nf_tab[jf, jn] = [b[s] for s in spalten_FD]
+            texte.append(f"{b['fuellung_unten']:.3f}/{b['fuellung_oben']:.3f}")
+        if speichere_R:
+            R_alle[jf] = R
+    except Exception as e:
+        fehler[jf] = repr(e)
+        print(f"  {name:42s}  FEHLER: {e!r}", flush=True)
+        continue
+    finally:
+        zeit[jf] = time.time() - t0
+        speichern()                # nach jedem Fall sichern
+    print(f"  {name:42s}  {a['p_unten']:8.3f}  {a['p_oben']:8.3f}  |  " + "  ".join(texte)
+          + f"   ({zeit[jf]:.0f} s)", flush=True)
+print(f"  -> gespeichert in {datei}")
+
+
+#%%
+# # ---------- Gespeicherte Torus-Ergebnisse laden und als Tabelle zeigen ----------
+# erg = np.load(datei)               # oder ein fester Name, z. B. "bad_torus_A1.7_JT3_0.50pi_kT0.02_wc10w_Nk12.npz"
+# print(f"\nTorus: A = {erg['A']:g}, JT/3 = {erg['JT3']/np.pi:.2f}π, kT = {erg['kT']:g}, wc = {erg['wc_faktor']:g}ω, "
+#       f"Nk = {erg['Nk']}  (Füllung {erg['fuellungen'][0]:g} bei vielen Fermionen)")
+# print(f"{'':42s}  {'1 Teilchen p_unten':>18s}  {'Fermionen Füllung unten':>23s}")
+# for jf, name in enumerate(erg["fall_namen"]):
+#     print(f"{name:42s}  {erg['p1_tab'][jf, 0]:18.3f}  {erg['nf_tab'][jf, 0, 0]:23.3f}")

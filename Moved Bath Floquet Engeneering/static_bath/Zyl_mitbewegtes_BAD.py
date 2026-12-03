@@ -4,26 +4,32 @@ import matplotlib.pyplot as plt
 from scipy.linalg import expm, schur
 from scipy.special import iv 
 
-J = 1.0
-bruch = 0.5            
+J = - 1.0
+bruch = 0.6          
 #0.15 < Chern < 0.3333
 #0.3333 < anomal < 0.66666
 # 0.6666 < Chern
-TJ3 = np.pi * bruch
-T = 3*(TJ3) / J
+JT3 = np.pi * bruch    # θ = J·T/3  – NUR HIER ändern (zusammen mit A)
+T = 3*JT3 / abs(J) #wenn J= -1.0
+#T = 3*JT3 / J #wenn J= 1.0
 omega = 2*np.pi / T
-A = 1.7         # Modulationsstärke: klein = weich, groß = fast wie die 3 Stufen
+A = 1         # Modulationsstärke: klein = weich, groß = fast wie die 3 Stufen  – NUR HIER ändern
 dphi = -2*np.pi/3  # Phasenversatz der Bindungen (Vorzeichen = Reihenfolge = Drehsinn)
-Nt = 600      # Zeitschritte pro Periode (für großes A mehr nehmen)
+Nt = 300      # Zeitschritte pro Periode (für großes A mehr nehmen)  – NUR HIER ändern
+jede = 5      # nur jeden 'jede'-ten Zeitschritt speichern (Nt/jede muss ≥ 2·Nm+1 = 41 sein)
+Nz = 12       # Zellen entlang b2 = Breite des Zylinders, für ALLE Zylinder-Rechnungen  – NUR HIER ändern
+Nkx = 12      # Anzahl kx-Werte entlang des Umfangs  – NUR HIER ändern
 # im 3-Stufen-Modell. Mittel von exp(A cos) ist I_0(A), also norm = 3·I_0(A).
 norm = 3*np.i0(A)
 phis = np.array([0.0, dphi, 2*dphi]) - np.pi/3   # −π/3: Pulse liegen bei T/6, T/2, 5T/6 (Mitte der Stufen)
-w_c = 10 * omega
+wc_faktor = 0.95     # Abschneidefrequenz des Bades: wc = wc_faktor·ω (für ALLE Bad-Rechnungen)  – NUR HIER ändern
+w_c = wc_faktor*omega
+eta_bad = 0.1
 
 M, N = 20, 20                      # Zellen entlang b1 und b2
 K = 2*M*N
 idx = lambda x, y, z: x + y*M + z*M*N
-T = 3*(TJ3)/J
+
                    
 a1 = np.array([0, 1.0])
 a2 = np.array([-np.sqrt(3)/2, -0.5])
@@ -131,7 +137,7 @@ plt.show()
 # Plätze:  A in Zelle j -> Index j,   B in Zelle j -> Index Nz + j
 # Braucht: J, A, T, omega, norm, phis, Nt, bruch, a1, b1, b2, k_kartesisch, iv
 
-Nz = 30                                            # Zellen entlang b2 (Breite des Zylinders)
+# Nz kommt von ganz oben
 Kz = 2*Nz
 x_A = np.array([j*b2 for j in range(Nz)])          # Positionen der A-Plätze (Zellursprung)
 x_B = x_A + a1                                     # B-Plätze
@@ -364,7 +370,7 @@ def zustaende_zeit_zyl(T, A, dphi, Nkx, Nz, Nt=300, statisch=False, jede=1):
 # Rate:  R[(kx+q_x, α) <- (kx, β)] = η² Σ_m ( Σ_j |X_j^(m)|² ) g(ε_β(kx) − ε_α(kx+q_x) + mω)
 # Braucht: zustaende_zeit_zyl, g_bath, G1, a1
 
-def bad_dichte_zyl(T, A, dphi, Nkx=12, Nz=20, eta=0.1, kappa=1.0, wc=None, kT=0.1,
+def bad_dichte_zyl(T, A, dphi, Nkx=12, Nz=20, eta=None, kappa=1.0, wc=None, kT=0.1,
                    Nt=300, jede=5, Nm=20, statisch=False, zeilen=None, daten=None, mit_R=False):
     """Pauli-Ratengleichung auf dem Zylinder, Bad = Dichtewellen in x, unabhängige Bäder pro Zeile in y.
        zeilen: bool-Maske der Länge Nz, welche Zeilen ans Bad koppeln (Standard: alle).
@@ -373,7 +379,9 @@ def bad_dichte_zyl(T, A, dphi, Nkx=12, Nz=20, eta=0.1, kappa=1.0, wc=None, kT=0.
     beta = 1/kT
     omega = 2*np.pi/T
     if wc is None:
-        wc = 10*omega
+        wc = wc_faktor*omega                       # wc_faktor von ganz oben
+    if eta is None:
+        eta = eta_bad
     # ---------- Schritt 1 + 2: Floquet-Zustände und periodische Anteile auf dem Zylinder ----------
     if daten is None:
         daten = zustaende_zeit_zyl(T, A, dphi, Nkx, Nz, Nt, statisch, jede)
@@ -405,7 +413,7 @@ def bad_dichte_zyl(T, A, dphi, Nkx=12, Nz=20, eta=0.1, kappa=1.0, wc=None, kT=0.
             X2 += np.abs(np.fft.ifft(Mel, axis=0)[ms % Nts])**2
 
         E = eps[None, :, None, :] - eps[iz][None, :, :, None] + ms[:, None, None, None]*omega
-        rate = eta**2*np.sum(X2*g_bath(E, kappa, wc, beta), axis=0)     # (Nkx, α, β): (kx,β) -> (kx+q_x,α)
+        rate = eta**2/(Nkx*Nz)*np.sum(X2*g_bath(E, kappa, wc, beta), axis=0)     # (Nkx, α, β): (kx,β) -> (kx+q_x,α)
         ziel = (iz*D)[:, None, None] + np.arange(D)[None, :, None]
         start = (ik*D)[:, None, None] + np.arange(D)[None, None, :]
         R[np.broadcast_to(ziel, rate.shape), np.broadcast_to(start, rate.shape)] += rate   # Paare je q_x eindeutig
@@ -679,9 +687,9 @@ def o_matrix(prof, variante):
 #   sonst          Ortsraum-Profil pro Zeile mit o_matrix(prof, variante): "voll", "r<=2", "Dichte", "Kohärenz", …
 # Braucht: zustaende_zeit_zyl, g_bath, kopplungs_profil_zyl, o_matrix, G1, a1
 
-def bad_mitbewegt_zyl(T, A, dphi, variante="ideal_exakt", eta=0.1, kappa=1.0, wc=None, kT=0.02,
+def bad_mitbewegt_zyl(T, A, dphi, variante="ideal_exakt", eta=None, kappa=1.0, wc=None, kT=0.02,
                       Nkx=12, Nz=20, Nt=300, jede=5, Nm=20, M_prof=10, r_max=4.6,
-                      zeilen=None, profile=None, daten=None, bad_modell="wellen", Nqy=None):
+                      zeilen=None, profile=None, daten=None, bad_modell="wellen", Nqy=None, mit_R=False):
     """Pauli-Ratengleichung auf dem Zylinder mit mitbewegter Badkopplung.
        bad_modell: wie in bad_prof_zyl
          "wellen" (Standard): Badwellen e^{iq·r} auch entlang y (q_⊥ = n·G2/Nqy, Standard Nqy = 2·Nz)
@@ -695,7 +703,9 @@ def bad_mitbewegt_zyl(T, A, dphi, variante="ideal_exakt", eta=0.1, kappa=1.0, wc
     beta = 1/kT
     omega = 2*np.pi/T
     if wc is None:
-        wc = 10*omega
+        wc = wc_faktor*omega                       # wc_faktor von ganz oben
+    if eta is None:
+        eta = eta_bad
 
     # ---------- Schritt 1 + 2: Zylinder-Zustände u(kx, t) = P(kx, t) φ(kx) ----------
     if daten is None:
@@ -787,7 +797,7 @@ def bad_mitbewegt_zyl(T, A, dphi, variante="ideal_exakt", eta=0.1, kappa=1.0, wc
                     X2 += np.abs(np.fft.ifft(Mel, axis=0)[ms % Nts])**2
 
         E = eps[None, :, None, :] - eps[iz][None, :, :, None] + ms[:, None, None, None]*omega
-        rate = eta**2*np.sum(X2*g_bath(E, kappa, wc, beta), axis=0)
+        rate = eta**2/(Nkx*Nz)*np.sum(X2*g_bath(E, kappa, wc, beta), axis=0)
         ziel = (iz*D)[:, None, None] + np.arange(D)[None, :, None]
         start = (ik*D)[:, None, None] + np.arange(D)[None, None, :]
         R[np.broadcast_to(ziel, rate.shape), np.broadcast_to(start, rate.shape)] += rate
@@ -798,7 +808,8 @@ def bad_mitbewegt_zyl(T, A, dphi, variante="ideal_exakt", eta=0.1, kappa=1.0, wc
     Lm = L.copy(); Lm[-1] = 1.0
     rechts = np.zeros(len(L)); rechts[-1] = 1.0
     p = np.linalg.solve(Lm, rechts)
-    return p.reshape(Nkx, D), eps, daten, profile
+    erg = (p.reshape(Nkx, D), eps, daten, profile)
+    return erg + (R,) if mit_R else erg
 #
 # ---------- Realistische Kopplungen (Vorschläge Prof) auf dem Zylinder ----------
 # =====================================================================================================
@@ -835,7 +846,7 @@ def bad_mitbewegt_zyl(T, A, dphi, variante="ideal_exakt", eta=0.1, kappa=1.0, wc
 # Braucht: zustaende_zeit_zyl, g_bath, J, a1, a2, a3, G1
 
 def bad_prof_zyl(T, A, dphi, form="bindung", art="real", fA=None, fB=None, f_bind=None,
-                 eta=0.1, kappa=1.0, wc=None, kT=0.02, Nkx=12, Nz=20, Nt=300, jede=5, Nm=20,
+                 eta=None, kappa=1.0, wc=None, kT=0.02, Nkx=12, Nz=20, Nt=300, jede=5, Nm=20,
                  statisch=False, zeilen=None, daten=None, bad_modell="wellen", Nqy=None, mit_R=False): #mit_R=False für viele Fermionen
     """Ratengleichung auf dem Zylinder mit Badkopplung S_q(t) (Formen wie bad_prof).
        fA, fB, f_bind: Funktionen der Zeit (Array ts -> Array), f_bind gibt Form (len(ts), 3) zurück.
@@ -849,7 +860,9 @@ def bad_prof_zyl(T, A, dphi, form="bindung", art="real", fA=None, fB=None, f_bin
     beta = 1/kT
     omega = 2*np.pi/T
     if wc is None:
-        wc = 10*omega
+        wc = wc_faktor*omega                                 # wc_faktor von ganz oben
+    if eta is None:
+        eta = eta_bad
 
     # ---- Schritt 1: Zylinder-Zustände u(kx,t) und Quasienergien ε(kx) ----
     if daten is None:
@@ -912,10 +925,8 @@ def bad_prof_zyl(T, A, dphi, form="bindung", art="real", fA=None, fB=None, f_bin
             # =====================================
             terme.append(fs[:, s][:, None, None, None]*K)              # mal Zeitprofil f_s(t)
             orte.append(j0*b2 + avec[s]/2)                             # Bindungsmitte
-        #return terme, orte #wenn 1 Teilchen
-        erg = (p.reshape(Nkx, D), eps, daten) #wenn viele Teilchen
-        return erg + (R,) if mit_R else erg #wenn viele Teilchen, mit_R=True gibt auch die Rate zurück
-
+        return terme, orte 
+        
     h = Nkx//2
     ms = np.arange(-Nm, Nm + 1)
     ik = np.arange(Nkx)
@@ -958,7 +969,7 @@ def bad_prof_zyl(T, A, dphi, form="bindung", art="real", fA=None, fB=None, f_bin
                     X2 += np.abs(np.fft.ifft(Mel, axis=0)[ms % Nts])**2
 
         E = eps[None, :, None, :] - eps[iz][None, :, :, None] + ms[:, None, None, None]*omega
-        rate = eta**2*np.sum(X2*g_bath(E, kappa, wc, beta), axis=0)       # (Nkx, α, β): (kx,β) -> (kx+q_x,α)
+        rate = eta**2/(Nkx*Nz)*np.sum(X2*g_bath(E, kappa, wc, beta), axis=0)       # (Nkx, α, β): (kx,β) -> (kx+q_x,α)
         ziel = (iz*D)[:, None, None] + np.arange(D)[None, :, None]
         start = (ik*D)[:, None, None] + np.arange(D)[None, None, :]
         R[np.broadcast_to(ziel, rate.shape), np.broadcast_to(start, rate.shape)] += rate
@@ -969,7 +980,9 @@ def bad_prof_zyl(T, A, dphi, form="bindung", art="real", fA=None, fB=None, f_bin
     Lm = L.copy(); Lm[-1] = 1.0
     rechts = np.zeros(len(L)); rechts[-1] = 1.0
     p = np.linalg.solve(Lm, rechts)
-    return p.reshape(Nkx, D), eps, daten
+    erg = (p.reshape(Nkx, D), eps, daten) #wenn viele Teilchen
+    return erg + (R,) if mit_R else erg #wenn viele Teilchen, mit_R=True gibt auch die Rate zurück
+
 
 #%%
 # Kontrolle: ohne Antrieb muss Boltzmann herauskommen (gilt für jede Zylindergröße und jedes Bad-Modell)
@@ -981,11 +994,9 @@ for form, art in [("dichte", "real"), ("bindung", "real"), ("bindung", "strom")]
     print(f"Kontrolle {form}/{art}: max |p − Boltzmann| = {np.abs(p - boltz).max():.1e}")
 #%%
 ## ---------- Zylinder: verschiedene Badkopplungen ----------
-JT3, A_wert = 0.5*np.pi, 3.0
 kT_bad = 0.02
-T_ = 3*JT3/J
-omega_ = 2*np.pi/T_
-Nkx_, Nz_ = 12, 12
+omega_ = 2*np.pi/T
+Nkx_, Nz_ = Nkx, Nz                                 # von ganz oben
 modell = "wellen"          # "wellen" / "zeile" / "lokal"
 '''
 "wellen": dasselbe Bad wie im Bulk-Code. Man nimmt es, wenn der Zylinder-Bulk mit dem Torus vergleichbar sein soll.
@@ -993,7 +1004,7 @@ modell = "wellen"          # "wellen" / "zeile" / "lokal"
 "lokal": Jeder Platz bzw. jede Bindung hat ein eigenes Bad.
 '''
 
-daten = zustaende_zeit_zyl(T_, A_wert, dphi, Nkx_, Nz_, 300, False, 5)   # Zustände einmal rechnen
+daten = zustaende_zeit_zyl(T, A, dphi, Nkx_, Nz_, Nt, False, jede)   # Zustände einmal rechnen
 fA_ = lambda t: 1 + 0.8*np.cos(omega_*t)
 fB_ = lambda t: 1 - 0.8*np.cos(omega_*t)
 
@@ -1005,13 +1016,13 @@ def zeile(name, p_z):
 # --- Formen des Profs ---
 faelle = [
     ("Dichte, ruhend (f_A = f_B = 1)",
-     lambda: bad_prof_zyl(T_, A_wert, dphi, form="dichte", kT=kT_bad, daten=daten, bad_modell=modell)[0]),
+     lambda: bad_prof_zyl(T, A, dphi, form="dichte", kT=kT_bad, daten=daten, bad_modell=modell)[0]),
     ("Form 1: f_A, f_B = 1 ± 0.8 cos(ωt) -Dichte",
-     lambda: bad_prof_zyl(T_, A_wert, dphi, form="dichte", kT=kT_bad, fA=fA_, fB=fB_, daten=daten, bad_modell=modell)[0]),
+     lambda: bad_prof_zyl(T, A, dphi, form="dichte", kT=kT_bad, fA=fA_, fB=fB_, daten=daten, bad_modell=modell)[0]),
     ("Form 2: Bindung reell, f_s = J_s(t)/J -NN",
-     lambda: bad_prof_zyl(T_, A_wert, dphi, form="bindung", art="real", kT=kT_bad, daten=daten, bad_modell=modell)[0]),
+     lambda: bad_prof_zyl(T, A, dphi, form="bindung", art="real", kT=kT_bad, daten=daten, bad_modell=modell)[0]),
     ("Form 2: Bindung Strom, f_s = J_s(t)/J -NN",
-     lambda: bad_prof_zyl(T_, A_wert, dphi, form="bindung", art="strom", kT=kT_bad, daten=daten, bad_modell=modell)[0]),
+     lambda: bad_prof_zyl(T, A, dphi, form="bindung", art="strom", kT=kT_bad, daten=daten, bad_modell=modell)[0]),
 ]
 
 # --- mitbewegtes Bad: nur die Namen der Varianten ---
@@ -1019,9 +1030,9 @@ varianten = ["voll", "r<=2",
              "NN", "NNN", "quer",
              "NN+NNN", "NN+quer", "NNN+quer",
              "Dichte+NN", "Dichte+NNN", "Dichte+quer",
-             "Dichte+NN+NNN", "Dichte+NN+quer", "Dichte+NNN+quer"]
+             "Dichte+NN+NNN", "Dichte+NN+quer", "Dichte+NNN+quer", "Dichte+NN_reell+NNN_reell+quer_reell"]
 
-print(f"\nJT/3 = {JT3/np.pi:.2f}π, A = {A_wert}, kT = {kT_bad},  Zylinder Nkx = {Nkx_}, Nz = {Nz_}, Bad-Modell = {modell}")
+print(f"\nJT/3 = {JT3/np.pi:.2f}π, A = {A}, kT = {kT_bad},  Zylinder Nkx = {Nkx_}, Nz = {Nz_}, Bad-Modell = {modell}")
 print(f"  {'':42s}  {'p_unten (Bulk)':>14s}  {'Bulk gesamt':>11s}  {'Rand y=0':>9s}  {'Rand y=Nz-1':>11s}")
 
 for name, zyl_fn in faelle:
@@ -1029,7 +1040,8 @@ for name, zyl_fn in faelle:
 
 prof = None                                   # Profil wird beim ersten Durchlauf berechnet, danach wiederverwendet
 for var in varianten:
-    p, eps, _, prof = bad_mitbewegt_zyl(T_, A_wert, dphi, variante=var, kT=kT_bad, wc=10*omega_, daten=daten, profile=prof, bad_modell=modell)
+    p, eps, _, prof = bad_mitbewegt_zyl(T, A, dphi, variante=var, kT=kT_bad, Nt=Nt, jede=jede,
+                                        daten=daten, profile=prof, bad_modell=modell)
     zeile(f"mitbewegt {var}", p)
 
 
@@ -1047,33 +1059,33 @@ for var in varianten:
 #     ("Form 2: Bindung Strom, f_s = J_s(t)/J -NN",
 #      lambda: bad_prof_zyl(T_, A_wert, dphi, form="bindung", art="strom", kT=kT_bad, daten=daten)[0]),
 #     ("mitbewegt ideal (P n P†)",
-#      lambda: bad_mitbewegt_zyl(T_, A_wert, dphi, variante="ideal_exakt", kT=kT_bad, wc=10*omega_, daten=daten)[0]),
+#      lambda: bad_mitbewegt_zyl(T_, A_wert, dphi, variante="ideal_exakt", kT=kT_bad, daten=daten)[0]),
 #     ("mitbewegt voll (Profil, r_max = 4.6)",
-#      lambda: bad_mitbewegt_zyl(T_, A_wert, dphi, variante="voll", kT=kT_bad, wc=10*omega_, daten=daten)[0]),
+#      lambda: bad_mitbewegt_zyl(T_, A_wert, dphi, variante="voll", kT=kT_bad, daten=daten)[0]),
 #     ("mitbewegt NN",
-#      lambda: bad_mitbewegt_zyl(T_, A_wert, dphi, variante="NN", kT=kT_bad, wc=10*omega_, daten=daten)[0]),
+#      lambda: bad_mitbewegt_zyl(T_, A_wert, dphi, variante="NN", kT=kT_bad, daten=daten)[0]),
 #     ("mitbewegt NNN",
-#      lambda: bad_mitbewegt_zyl(T_, A_wert, dphi, variante="NNN", kT=kT_bad, wc=10*omega_, daten=daten)[0]),
+#      lambda: bad_mitbewegt_zyl(T_, A_wert, dphi, variante="NNN", kT=kT_bad, daten=daten)[0]),
 #     ("mitbewegt quer",
-#      lambda: bad_mitbewegt_zyl(T_, A_wert, dphi, variante="quer", kT=kT_bad, wc=10*omega_, daten=daten)[0]),
+#      lambda: bad_mitbewegt_zyl(T_, A_wert, dphi, variante="quer", kT=kT_bad, daten=daten)[0]),
 #     ("mitbewegt NN+NNN",
-#      lambda: bad_mitbewegt_zyl(T_, A_wert, dphi, variante="NN+NNN", kT=kT_bad, wc=10*omega_, daten=daten)[0]),
+#      lambda: bad_mitbewegt_zyl(T_, A_wert, dphi, variante="NN+NNN", kT=kT_bad, daten=daten)[0]),
 #     ("mitbewegt NN+quer",
-#      lambda: bad_mitbewegt_zyl(T_, A_wert, dphi, variante="NN+quer", kT=kT_bad, wc=10*omega_, daten=daten)[0]),
+#      lambda: bad_mitbewegt_zyl(T_, A_wert, dphi, variante="NN+quer", kT=kT_bad, daten=daten)[0]),
 #     ("mitbewegt NNN+quer",
-#      lambda: bad_mitbewegt_zyl(T_, A_wert, dphi, variante="NNN+quer", kT=kT_bad, wc=10*omega_, daten=daten)[0]),
+#      lambda: bad_mitbewegt_zyl(T_, A_wert, dphi, variante="NNN+quer", kT=kT_bad, daten=daten)[0]),
 #     ("mitbewegt Dichte+NN",
-#      lambda: bad_mitbewegt_zyl(T_, A_wert, dphi, variante="Dichte+NN", kT=kT_bad, wc=10*omega_, daten=daten)[0]),
+#      lambda: bad_mitbewegt_zyl(T_, A_wert, dphi, variante="Dichte+NN", kT=kT_bad, daten=daten)[0]),
 #     ("mitbewegt Dichte+NNN",
-#      lambda: bad_mitbewegt_zyl(T_, A_wert, dphi, variante="Dichte+NNN", kT=kT_bad, wc=10*omega_, daten=daten)[0]),
+#      lambda: bad_mitbewegt_zyl(T_, A_wert, dphi, variante="Dichte+NNN", kT=kT_bad, daten=daten)[0]),
 #     ("mitbewegt Dichte+quer",
-#      lambda: bad_mitbewegt_zyl(T_, A_wert, dphi, variante="Dichte+quer", kT=kT_bad, wc=10*omega_, daten=daten)[0]),
+#      lambda: bad_mitbewegt_zyl(T_, A_wert, dphi, variante="Dichte+quer", kT=kT_bad, daten=daten)[0]),
 #     ("mitbewegt Dichte+NN+NNN",
-#      lambda: bad_mitbewegt_zyl(T_, A_wert, dphi, variante="Dichte+NN+NNN", kT=kT_bad, wc=10*omega_, daten=daten)[0]),
+#      lambda: bad_mitbewegt_zyl(T_, A_wert, dphi, variante="Dichte+NN+NNN", kT=kT_bad, daten=daten)[0]),
 #     ("mitbewegt Dichte+NN+quer",
-#      lambda: bad_mitbewegt_zyl(T_, A_wert, dphi, variante="Dichte+NN+quer", kT=kT_bad, wc=10*omega_, daten=daten)[0]),
+#      lambda: bad_mitbewegt_zyl(T_, A_wert, dphi, variante="Dichte+NN+quer", kT=kT_bad, daten=daten)[0]),
 #     ("mitbewegt Dichte+NNN+quer",
-#      lambda: bad_mitbewegt_zyl(T_, A_wert, dphi, variante="Dichte+NNN+quer", kT=kT_bad, wc=10*omega_, daten=daten)[0]),
+#      lambda: bad_mitbewegt_zyl(T_, A_wert, dphi, variante="Dichte+NNN+quer", kT=kT_bad, daten=daten)[0]),
 # ]
 
 # print(f"\nJT/3 = {JT3/np.pi:.2f}π, A = {A_wert}, kT = {kT_bad},  Zylinder Nkx = {Nkx_}, Nz = {Nz_}")
@@ -1100,15 +1112,14 @@ for var in varianten:
 #%%
 # ---------- P(t)|i> auf dem Zylinder, mit Gitter darunter ----------
 # Eine Bildzeile pro Startzeile j0: z. B. Mitte (Nz//2) und Rand (0). Braucht: zylinder, P_spalten_zyl, J, dphi, b1
-JT3, A_wert = 0.5*np.pi, 3.0
-T_ = 3*JT3/J
-Mt, Nz, Nt = 10, 12, 300
+
+Mt = 10                                         # Umfang für das Bild; Nz und Nt kommen von ganz oben
 zeilen_start = [Nz//2, 0]                          # Startzeilen: Mitte und unterer Rand (A-Platz ohne a3-Partner)
 radius = 3.2
 
 K, idx, pos, partner, hat = zylinder(Mt, Nz)
 starts = [idx(Mt//2, j0, 0) for j0 in zeilen_start]   # je ein A-Platz in der Mitte des Umfangs
-ts, Ps, _, _, fehler, y = P_spalten_zyl(T_, A_wert, dphi, Mt, Nz, Nt, starts)   # nur die nötigen Spalten von P
+ts, Ps, _, _, fehler, y = P_spalten_zyl(T, A, dphi, Mt, Nz, Nt, starts)   # nur die nötigen Spalten von P
 print("Kontrolle |P(T) - 1| =", fehler)
 
 L1 = Mt*b1                                          # Umfang des Zylinders (periodisch entlang b1)
@@ -1138,7 +1149,7 @@ for zeile_bild, (j0, start) in enumerate(zip(zeilen_start, starts)):
     for spalte, tau in enumerate(zeiten):
         a = ax[zeile_bild, spalte]
         n = int(round(tau*len(ts))) % len(ts)
-        fs = np.exp(A_wert*np.cos(2*np.pi/T_*ts[n] + phis_))/(3*np.i0(A_wert))   # momentane Bindungsstärken
+        fs = np.exp(A*np.cos(2*np.pi/T*ts[n] + phis_))/(3*np.i0(A))   # momentane Bindungsstärken
         for p1, p2, s in linien:
             a.plot([p1[0], p2[0]], [p1[1], p2[1]], color=farben_bindung[s], lw=0.3 + 4*fs[s], alpha=0.6, zorder=1)
         a.scatter(d[nah, 0], d[nah, 1], s=12, facecolors='white', edgecolors='gray', lw=0.6, zorder=2)
@@ -1158,7 +1169,7 @@ for zeile_bild, (j0, start) in enumerate(zip(zeilen_start, starts)):
 cb = fig.colorbar(sc, ax=ax, shrink=0.7, label="relative Phase")
 cb.set_ticks([-np.pi, -np.pi/2, 0, np.pi/2, np.pi])
 cb.set_ticklabels(["−π", "−π/2", "0", "π/2", "π"])
-fig.suptitle(f"P(t)|i⟩ auf dem Zylinder (A = {A_wert:g}, JT/3 = {JT3/np.pi:.2f}π): Größe = |ψ_j|², Farbe = Phase, Kreis = Startplatz")
+fig.suptitle(f"P(t)|i⟩ auf dem Zylinder (A = {A:g}, JT/3 = {JT3/np.pi:.2f}π): Größe = |ψ_j|², Farbe = Phase, Kreis = Startplatz")
 plt.show()
 #%%
 # ---------- Lokalität der Mikrobewegung: zeitgemitteltes Gewicht gegen den Abstand ----------
@@ -1179,15 +1190,15 @@ plt.show()
 #%%
 # ---------- Gewicht auf dem A-Untergitter während einer Periode ----------
 # Bulk-Analogon zu ⟨|P_AA(k,t)|²⟩_k: Startplatz ist ein A-Platz, gemessen wird das Gewicht auf ALLEN A-Plätzen.
-w_ = 2*np.pi/T_
+w_ = 2*np.pi/T
 A_maske = np.arange(Ps.shape[1]) < Ps.shape[1]//2            # A-Plätze sind die erste Hälfte der Indizes
 fig, ax_ = plt.subplots(figsize=(7, 4))
 for k, j0 in enumerate(zeilen_start):
     gew_A = np.sum(np.abs(Ps[:, A_maske, k])**2, axis=1)
     name = f"Start Zeile {j0}" + (" (Rand)" if j0 in (0, Nz - 1) else " (Mitte)")
-    ax_.plot(ts/T_, gew_A, label=f"Gewicht auf A, {name}")
-ax_.plot(ts/T_, np.cos(w_*ts/4)**2, 'k--', lw=0.8, label="cos²(ωt/4)")
-ax_.plot(ts/T_, np.sin(w_*ts/4)**2, 'k:', lw=0.8, label="sin²(ωt/4)")
+    ax_.plot(ts/T, gew_A, label=f"Gewicht auf A, {name}")
+ax_.plot(ts/T, np.cos(w_*ts/4)**2, 'k--', lw=0.8, label="cos²(ωt/4)")
+ax_.plot(ts/T, np.sin(w_*ts/4)**2, 'k:', lw=0.8, label="sin²(ωt/4)")
 for t_puls, name in [(1/6, "a1"), (1/2, "a2"), (5/6, "a3")]:     # Pulsmaxima
     ax_.axvline(t_puls, color='gray', ls='--', lw=0.6)
     ax_.text(t_puls, 1.03, name, ha='center', fontsize=8, color='gray')   # jetzt in der Schleife: alle drei beschriftet
@@ -1204,8 +1215,8 @@ for k, (j0, start) in enumerate(zip(zeilen_start, starts)):
     w_start = w_t[:, start]                                  # |P_ii(t)|²
     r_mittel = w_t @ ab                                      # ⟨Abstand⟩(t) = Σ_j |P_ji(t)|² · Abstand_j
     name = f"Start Zeile {j0}" + (" (Rand)" if j0 in (0, Nz - 1) else " (Mitte)")
-    ax2[0].plot(ts/T_, w_start, label=name)
-    ax2[1].plot(ts/T_, r_mittel, label=name)
+    ax2[0].plot(ts/T, w_start, label=name)
+    ax2[1].plot(ts/T, r_mittel, label=name)
 for a in ax2:
     for t_puls in (1/6, 1/2, 5/6):                           # Pulsmaxima
         a.axvline(t_puls, color='gray', ls='--', lw=0.6)
@@ -1214,24 +1225,6 @@ ax2[0].set_ylabel("Gewicht auf Startplatz"); ax2[0].legend(fontsize=8)
 ax2[1].set_ylabel("mittlerer Abstand")
 ax2[1].set_xlabel("t / T")
 plt.tight_layout(); plt.show()
-#%%
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 
 
 #%%
@@ -1327,15 +1320,15 @@ for form, art in [("dichte", "real"), ("bindung", "strom")]:
 
 #%%
 # ---------- Zylinder mit vielen Fermionen: verschiedene Badkopplungen ----------
-JT3, A_wert = 0.5*np.pi, 3.0
+A_wert = A                                          # Parameter von ganz oben
 kT_bad = 0.02
-T_ = 3*JT3/J
+T_ = T
 omega_ = 2*np.pi/T_
-Nkx_, Nz_ = 12, 12
+Nkx_, Nz_ = Nkx, Nz                                 # von ganz oben
 modell = "wellen"                                   # oder "zeile" / "lokal"
 fuellung = 0.5                                      # Teilchen pro Zustand: 0.5 = halbe Füllung (ein Band voll)
 
-daten = zustaende_zeit_zyl(T_, A_wert, dphi, Nkx_, Nz_, 300, False, 5)
+daten = zustaende_zeit_zyl(T_, A_wert, dphi, Nkx_, Nz_, Nt, False, jede)
 N_teilchen = fuellung*daten[2].size
 fA_ = lambda t: 1 + 0.8*np.cos(omega_*t)
 fB_ = lambda t: 1 - 0.8*np.cos(omega_*t)
@@ -1369,9 +1362,248 @@ for name, R_fn in faelle:
     zeile_fermi(name, R_fn())
 prof = None
 for var in varianten:
-    *_, prof_neu, R = bad_mitbewegt_zyl(T_, A_wert, dphi, variante=var, kT=kT_bad, daten=daten, profile=prof,
+    *_, prof_neu, R = bad_mitbewegt_zyl(T_, A_wert, dphi, variante=var, kT=kT_bad, Nt=Nt, jede=jede, daten=daten, profile=prof,
                                         bad_modell=modell, mit_R=True)
     if prof_neu is not None:
         prof = prof_neu
     zeile_fermi(f"mitbewegt {var}", R)
+
+#%%
+# =====================================================================================================
+# ---------- Alles rechnen und in EINE .npz-Datei speichern: 1 Teilchen + viele Fermionen ----------
+# =====================================================================================================
+# Pro (Bad-Modell, Fall) wird die Ratenmatrix R nur EINMAL berechnet (mit_R=True).
+# Daraus kommen beide Ergebnisse:
+#   - 1 Teilchen:     p   (stationäre Lösung der linearen Pauli-Gleichung, kommt direkt aus der Bad-Funktion)
+#   - viele Fermionen: n  (fermi_stationaer(R, N) mit Pauli-Blockade, für jede Füllung in 'fuellungen')
+# Nach jedem Bad-Modell wird die Datei überschrieben -> bei einem Abbruch ist das Bisherige gesichert.
+#
+# Braucht: zustaende_zeit_zyl, bad_prof_zyl, bad_mitbewegt_zyl (BEIDE mit mit_R, siehe Korrekturen),
+#          auswertung_zyl, fermi_stationaer, auswertung_fermi, dphi, J
+import time
+
+# ---------- Parameter ----------
+A_wert = A                                          # Parameter von ganz oben
+kT_bad = 0.02
+T_ = T
+omega_ = 2*np.pi/T_
+Nkx_, Nz_ = Nkx, Nz                                 # von ganz oben
+Nt_, jede_ = Nt, jede                               # von ganz oben
+modelle = ["wellen", "zeile", "lokal"] #
+fuellungen = [0.5]                 # Teilchen pro Zustand; z. B. [0.25, 0.5, 0.75] für mehrere Füllungen
+speichere_R = False                # True: alle Ratenmatrizen mitspeichern (hier ca. 40 MB)
+datei = f"bad_zyl_A{A_wert:g}_JT3_{JT3/np.pi:.2f}pi_kT{kT_bad:g}_wc{wc_faktor:g}w_Nkx{Nkx_}_Nz{Nz_}.npz"
+# ---------- Zustände einmal rechnen ----------
+daten = zustaende_zeit_zyl(T_, A_wert, dphi, Nkx_, Nz_, Nt_, False, jede_)
+ts, u, eps, kxs, y = daten
+fA_ = lambda t: 1 + 0.8*np.cos(omega_*t)
+fB_ = lambda t: 1 - 0.8*np.cos(omega_*t)
+
+
+# ---------- Fälle: (Schlüssel, Name, Funktion(modell, prof) -> (p, R, prof)) ----------
+def prof_fall(**kw):
+    def rechne(modell, prof):
+        p, _, _, R = bad_prof_zyl(T_, A_wert, dphi, kT=kT_bad, daten=daten, bad_modell=modell,
+                                  mit_R=True, **kw)
+        return p, R, prof
+    return rechne
+
+
+def mitbewegt_fall(var):
+    def rechne(modell, prof):
+        p, _, _, prof_neu, R = bad_mitbewegt_zyl(T_, A_wert, dphi, variante=var, kT=kT_bad,
+                                                 Nt=Nt_, jede=jede_, daten=daten, profile=prof,
+                                                 bad_modell=modell, mit_R=True)
+        return p, R, (prof if prof_neu is None else prof_neu)   # "ideal_exakt" gibt kein Profil zurück
+    return rechne
+
+
+varianten = ["ideal_exakt", "voll", "r<=2",
+             "Dichte", "NN", "NNN", "quer",
+             "NN+NNN", "NN+quer", "NNN+quer",
+             "Dichte+NN", "Dichte+NNN", "Dichte+quer",
+             "Dichte+NN+NNN", "Dichte+NN+quer", "Dichte+NNN+quer"]
+
+faelle = [
+    ("dichte_ruhend",    "Dichte, ruhend (f_A = f_B = 1)",             prof_fall(form="dichte")),
+    ("dichte_moduliert", "Form 1: f_A, f_B = 1 ± 0.8 cos(ωt) -Dichte", prof_fall(form="dichte", fA=fA_, fB=fB_)),
+    ("bindung_reell",    "Form 2: Bindung reell, f_s = J_s(t)/J -NN",  prof_fall(form="bindung", art="real")),
+    ("bindung_strom",    "Form 2: Bindung Strom, f_s = J_s(t)/J -NN",  prof_fall(form="bindung", art="strom")),
+] + [(f"mitbewegt_{v}", f"mitbewegt {v}", mitbewegt_fall(v)) for v in varianten]
+
+# ---------- Ergebnis-Arrays (NaN = nicht gerechnet / Fehler) ----------
+nM, nF, nN = len(modelle), len(faelle), len(fuellungen)
+Nkx, D = eps.shape
+spalten_1T = ["p_unten_bulk", "p_bulk", "p_rand_y0", "p_rand_yN"]
+spalten_FD = ["fuellung_unten", "fuellung_oben", "N_unten", "N_oben", "N_rand"]
+
+p1      = np.full((nM, nF, Nkx, D), np.nan)              # 1 Teilchen: Besetzung p[ikx, Zustand]
+p1_tab  = np.full((nM, nF, len(spalten_1T)), np.nan)     # 1 Teilchen: Auswertung (wie die gedruckte Tabelle)
+nf      = np.full((nM, nF, nN, Nkx, D), np.nan)          # Fermionen: Besetzung n[ikx, Zustand]
+nf_tab  = np.full((nM, nF, nN, len(spalten_FD)), np.nan) # Fermionen: Auswertung
+zeit    = np.full((nM, nF), np.nan)                      # Rechenzeit in s
+fehler  = np.full((nM, nF), "", dtype=object)            # Fehlermeldung, falls ein Fall abbricht
+R_alle  = np.full((nM, nF, Nkx*D, Nkx*D), np.nan) if speichere_R else None
+
+masken = auswertung_zyl(np.ones_like(eps), eps, daten)["maske"]
+
+
+def speichern():
+    inhalt = dict(
+        # Ergebnisse
+        p1=p1, p1_tab=p1_tab, nf=nf, nf_tab=nf_tab, rechenzeit=zeit,
+        fehler=np.array(fehler, dtype=str),
+        # Beschriftung der Achsen
+        modelle=np.array(modelle), fall_schluessel=np.array([f[0] for f in faelle]),
+        fall_namen=np.array([f[1] for f in faelle]), fuellungen=np.array(fuellungen),
+        spalten_1T=np.array(spalten_1T), spalten_FD=np.array(spalten_FD),
+        # Zustände (ohne das große u)
+        eps=eps, kxs=kxs, y=y, ts=ts,
+        maske_bulk=masken["bulk"], maske_rand_y0=masken["rand_y0"], maske_rand_yN=masken["rand_yN"],
+        # Parameter
+        JT3=JT3, A=A_wert, kT=kT_bad, T=T_, omega=omega_, dphi=dphi, J=J,
+        Nkx=Nkx_, Nz=Nz_, Nt=Nt_, jede=jede_,
+        eta=eta_bad, kappa=1.0, wc=wc_faktor*omega_, Nm=20, r_max=4.6, M_prof=10, Nqy=2*Nz_,
+        fA_B_amplitude=0.8,
+    )
+    if speichere_R:
+        inhalt["R"] = R_alle
+    np.savez(datei, **inhalt)
+    print(f"  -> gespeichert in {datei}", flush=True)
+
+
+# ---------- Rechnen ----------
+prof = None                         # Profil hängt nicht vom Bad-Modell ab -> einmal rechnen, überall wiederverwenden
+for im, modell in enumerate(modelle):
+    print(f"\nJT/3 = {JT3/np.pi:.2f}π, A = {A_wert}, kT = {kT_bad}, Zylinder Nkx = {Nkx_}, Nz = {Nz_}, "
+          f"Bad-Modell = {modell}")
+    print(f"  {'':42s}  {'p_unten':>8s}  {'Bulk':>6s}  {'Rand0':>6s}  {'RandN':>6s}  |  "
+          + "  ".join(f"FD{fu:g}: unten/oben/Rand" for fu in fuellungen))
+    for jf, (schluessel, name, rechne) in enumerate(faelle):
+        t0 = time.time()
+        try:
+            p, R, prof = rechne(modell, prof)
+            # 1 Teilchen
+            a = auswertung_zyl(p, eps, daten)
+            p1[im, jf] = p
+            p1_tab[im, jf] = [a[s] for s in spalten_1T]
+            # viele Fermionen
+            texte = []
+            for jn, fu in enumerate(fuellungen):
+                n = fermi_stationaer(R, fu*eps.size).reshape(eps.shape)
+                b = auswertung_fermi(n, eps, daten)
+                nf[im, jf, jn] = n
+                nf_tab[im, jf, jn] = [b[s] for s in spalten_FD]
+                texte.append(f"{b['fuellung_unten']:.3f}/{b['fuellung_oben']:.3f}/{b['N_rand']:.1f}")
+            if speichere_R:
+                R_alle[im, jf] = R
+        except Exception as e:
+            fehler[im, jf] = repr(e)
+            print(f"  {name:42s}  FEHLER: {e!r}", flush=True)
+            continue
+        finally:
+            zeit[im, jf] = time.time() - t0
+        print(f"  {name:42s}  {a['p_unten_bulk']:8.3f}  {a['p_bulk']:6.3f}  {a['p_rand_y0']:6.3f}  "
+              f"{a['p_rand_yN']:6.3f}  |  " + "  ".join(texte) + f"   ({zeit[im, jf]:.0f} s)", flush=True)
+    speichern()                     # nach jedem Modell sichern
+# %%
+# import numpy as np
+
+# datei = "bad_zyl_A1.7_JT3_0.50pi_kT0.02_Nkx12_Nz12.npz"
+# viele_F = np.load(datei)                       # Dateiname passt sich an die Parameter oben an
+# N_F = viele_F["fuellungen"][0]*viele_F["eps"].size          # Füllung · Anzahl Zustände
+# print(f"\nViele Fermionen: N = {N_F:.0f} Fermionen auf {viele_F['eps'].size} Zuständen "
+#       f"(Füllung {viele_F['fuellungen'][0]:g}) – Füllung des unteren Bulk-Bandes")
+# print(f"{'':42s}" + "".join(f"{m:>9s}" for m in viele_F["modelle"]))
+# for jf, name in enumerate(viele_F["fall_namen"]):
+#     print(f"{name:42s}" + "".join(f"{viele_F['nf_tab'][im, jf, 0, 0]:9.3f}" for im in range(len(viele_F["modelle"]))))
+# #%
+# ein_F = np.load(datei)                       # Dateiname passt sich an die Parameter oben an
+# print(f"\nEin Teilchen: Anteil im unteren Bulk-Band (p_unten, auf die Bulk-Besetzung normiert)")
+# print(f"{'':42s}" + "".join(f"{m:>9s}" for m in ein_F["modelle"]))
+# for jf, name in enumerate(ein_F["fall_namen"]):
+#     print(f"{name:42s}" + "".join(f"{ein_F['p1_tab'][im, jf, 0]:9.3f}" for im in range(len(ein_F["modelle"]))))
+
+# %%
+# datei = "bad_zyl_A1.7_JT3_0.60pi_kT0.02_Nkx12_Nz12.npz"
+# viele_F = np.load(datei)                       # Dateiname passt sich an die Parameter oben an
+# N_F = viele_F["fuellungen"][0]*viele_F["eps"].size          # Füllung · Anzahl Zustände
+# print(f"\nViele Fermionen: N = {N_F:.0f} Fermionen auf {viele_F['eps'].size} Zuständen "
+#       f"(Füllung {viele_F['fuellungen'][0]:g}) – Füllung des unteren Bulk-Bandes")
+# print(f"{'':42s}" + "".join(f"{m:>9s}" for m in viele_F["modelle"]))
+# for jf, name in enumerate(viele_F["fall_namen"]):
+#     print(f"{name:42s}" + "".join(f"{viele_F['nf_tab'][im, jf, 0, 0]:9.3f}" for im in range(len(viele_F["modelle"]))))
+# # %
+# ein_F = np.load(datei)                       # Dateiname passt sich an die Parameter oben an
+# print(f"\nEin Teilchen: Anteil im unteren Bulk-Band (p_unten, auf die Bulk-Besetzung normiert)")
+# print(f"{'':42s}" + "".join(f"{m:>9s}" for m in ein_F["modelle"]))
+# for jf, name in enumerate(ein_F["fall_namen"]):
+#     print(f"{name:42s}" + "".join(f"{ein_F['p1_tab'][im, jf, 0]:9.3f}" for im in range(len(ein_F["modelle"]))))
+#%%
+# datei = "bad_zyl_A3_JT3_0.50pi_kT0.02_Nkx12_Nz12.npz"
+# viele_F = np.load(datei)                       # Dateiname passt sich an die Parameter oben an
+# N_F = viele_F["fuellungen"][0]*viele_F["eps"].size          # Füllung · Anzahl Zustände
+# print(f"\nViele Fermionen: N = {N_F:.0f} Fermionen auf {viele_F['eps'].size} Zuständen "
+#       f"(Füllung {viele_F['fuellungen'][0]:g}) – Füllung des unteren Bulk-Bandes")
+# print(f"{'':42s}" + "".join(f"{m:>9s}" for m in viele_F["modelle"]))
+# for jf, name in enumerate(viele_F["fall_namen"]):
+#     print(f"{name:42s}" + "".join(f"{viele_F['nf_tab'][im, jf, 0, 0]:9.3f}" for im in range(len(viele_F["modelle"]))))
+# # %
+# ein_F = np.load(datei)                       # Dateiname passt sich an die Parameter oben an
+# print(f"\nEin Teilchen: Anteil im unteren Bulk-Band (p_unten, auf die Bulk-Besetzung normiert)")
+# print(f"{'':42s}" + "".join(f"{m:>9s}" for m in ein_F["modelle"]))
+# for jf, name in enumerate(ein_F["fall_namen"]):
+#     print(f"{name:42s}" + "".join(f"{ein_F['p1_tab'][im, jf, 0]:9.3f}" for im in range(len(ein_F["modelle"]))))
+#%%
+# datei = "bad_zyl_A3_JT3_0.60pi_kT0.02_Nkx12_Nz12.npz"
+# viele_F = np.load(datei)                       # Dateiname passt sich an die Parameter oben an
+# N_F = viele_F["fuellungen"][0]*viele_F["eps"].size          # Füllung · Anzahl Zustände
+# print(f"\nViele Fermionen: N = {N_F:.0f} Fermionen auf {viele_F['eps'].size} Zuständen "
+#       f"(Füllung {viele_F['fuellungen'][0]:g}) – Füllung des unteren Bulk-Bandes")
+# print(f"{'':42s}" + "".join(f"{m:>9s}" for m in viele_F["modelle"]))
+# for jf, name in enumerate(viele_F["fall_namen"]):
+#     print(f"{name:42s}" + "".join(f"{viele_F['nf_tab'][im, jf, 0, 0]:9.3f}" for im in range(len(viele_F["modelle"]))))
+# # %
+# ein_F = np.load(datei)                       # Dateiname passt sich an die Parameter oben an
+# print(f"\nEin Teilchen: Anteil im unteren Bulk-Band (p_unten, auf die Bulk-Besetzung normiert)")
+# print(f"{'':42s}" + "".join(f"{m:>9s}" for m in ein_F["modelle"]))
+# for jf, name in enumerate(ein_F["fall_namen"]):
+#     print(f"{name:42s}" + "".join(f"{ein_F['p1_tab'][im, jf, 0]:9.3f}" for im in range(len(ein_F["modelle"]))))
+#%%
+# import numpy as np
+# #%%
+# datei= "bad_zyl_A3_JT3_0.50pi_kT0.02_wc0.95w_Nkx12_Nz12.npz"
+# ein_F = np.load(datei)                       # Dateiname passt sich an die Parameter oben an
+# print(f"\nEin Teilchen: Anteil im unteren Bulk-Band (p_unten, auf die Bulk-Besetzung normiert)")
+# print(f"{'':42s}" + "".join(f"{m:>9s}" for m in ein_F["modelle"]))
+# for jf, name in enumerate(ein_F["fall_namen"]):
+#     print(f"{name:42s}" + "".join(f"{ein_F['p1_tab'][im, jf, 0]:9.3f}" for im in range(len(ein_F["modelle"]))))
+
+# viele_F = np.load(datei)                       # Dateiname passt sich an die Parameter oben an
+# N_F = viele_F["fuellungen"][0]*viele_F["eps"].size          # Füllung · Anzahl Zustände
+# print(f"\nViele Fermionen: N = {N_F:.0f} Fermionen auf {viele_F['eps'].size} Zuständen "
+#       f"(Füllung {viele_F['fuellungen'][0]:g}) – Füllung des unteren Bulk-Bandes")
+# print(f"{'':42s}" + "".join(f"{m:>9s}" for m in viele_F["modelle"]))
+# for jf, name in enumerate(viele_F["fall_namen"]):
+#     print(f"{name:42s}" + "".join(f"{viele_F['nf_tab'][im, jf, 0, 0]:9.3f}" for im in range(len(viele_F["modelle"]))))
+
+
+# # %%
+import numpy as np
+datei = "bad_zyl_A1_JT3_0.60pi_kT0.02_wc0.95w_Nkx12_Nz12.npz"
+
+ein_F = np.load(datei)                       # Dateiname passt sich an die Parameter oben an
+print(f"\nEin Teilchen: Anteil im unteren Bulk-Band (p_unten, auf die Bulk-Besetzung normiert)")
+print(f"{'':42s}" + "".join(f"{m:>9s}" for m in ein_F["modelle"]))
+for jf, name in enumerate(ein_F["fall_namen"]):
+    print(f"{name:42s}" + "".join(f"{ein_F['p1_tab'][im, jf, 0]:9.3f}" for im in range(len(ein_F["modelle"]))))
+
+viele_F = np.load(datei)                       # Dateiname passt sich an die Parameter oben an
+N_F = viele_F["fuellungen"][0]*viele_F["eps"].size          # Füllung · Anzahl Zustände
+print(f"\nViele Fermionen: N = {N_F:.0f} Fermionen auf {viele_F['eps'].size} Zuständen "
+      f"(Füllung {viele_F['fuellungen'][0]:g}) – Füllung des unteren Bulk-Bandes")
+print(f"{'':42s}" + "".join(f"{m:>9s}" for m in viele_F["modelle"]))
+for jf, name in enumerate(viele_F["fall_namen"]):
+    print(f"{name:42s}" + "".join(f"{viele_F['nf_tab'][im, jf, 0, 0]:9.3f}" for im in range(len(viele_F["modelle"]))))
+
 # %%

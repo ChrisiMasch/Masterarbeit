@@ -1,0 +1,25 @@
+#!/bin/bash
+
+# Setze den Dateinamen des Python-Skripts
+file='Zyl_mitbewegtes_BAD.py'  # Das Python-Skript, das ausgeführt werden soll
+
+# Aktivieren der Python-Umgebung
+wrappersource() {
+  source /usr/local/python3/bin/activate 
+}
+wrappersource
+
+
+# Führe das Python-Skript aus, ohne Argumente zu übergeben
+python3 $file
+
+exit#!/bin/bash
+
+cd "$HOME/Masterarbeit/Moved Bath Floquet Engeneering/static_bath"   # hier liegen Skript und Isaacs Klasse
+
+file='Zyl_mitbewegtes_BAD.py'
+
+source /usr/local/python3/bin/activate
+export MPLBACKEND=Agg
+
+python3 "$file"
